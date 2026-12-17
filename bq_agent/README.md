@@ -1,133 +1,110 @@
-# BigQuery Native Data Agent & Gemini Enterprise A2A Integration
+# BigQuery Data Agent & Gemini Enterprise Integration (Option B)
 
-A direct, table-based conversational AI analytics agent configured in **BigQuery Studio / Gemini Data Analytics** and integrated into **Gemini Enterprise (GE) App** via the **Agent-to-Agent (A2A)** protocol.
-
----
-
-## 💡 Why Use This Architecture?
-
-* **Zero Organization Policy Constraints:** Bypasses custom MCP connector restrictions (`constraints/discoveryengine.managed.disableCustomMcpServerConnector`) for enterprises with strict security baselines.
-* **Direct Table Querying:** Queries the 5 base storage tables directly, bypassing view indexing limitations.
-* **Enterprise A2A Protocol:** Fully native Google Cloud communication between Gemini Enterprise and BigQuery under end-user delegated OAuth 2.0 authorization.
-* **Executive-Ready Presentation:** Structured to return clean Markdown tables and text-based bar charts rather than echoing raw SQL code.
+A dedicated, **deterministically scoped** conversational analytics agent created in **BigQuery Studio** and published to **Gemini Enterprise**.
 
 ---
 
-## 🏛️ Core Data Storage Tables
+## When to Use This Option Instead of the Native BigQuery Federated Connector
 
-When building the agent in BigQuery Studio, select the **5 Core Data tables** from your analytics dataset (e.g., `busines_value_agent` or `ge_metrics`, matching `DATASET_ID` in `.env`):
+| Consideration | Native BigQuery Federated Connector (Option A) | BigQuery Data Agent (Option B) |
+| :--- | :--- | :--- |
+| **Launch stage** | **Preview** (Oct 2026) | **GA** (Agent Registry import) / Preview (A2A card JSON) |
+| **Scoping** | Broad (all BigQuery datasets the user can view; scoped via skill/prompt & Knowledge Catalog) | **Deterministic** (strictly limited to selected views/tables) |
+| **Billing** | BigQuery compute costs (plus automatic `goog-mcp-client=gemini-enterprise` label) | BigQuery compute costs + **conversational analytics data token charges** |
+| **Custom MCP org policy** | Not required (1P MCP; allow `bigquery_mcp` under VPC-SC) | Not required |
 
-1. **`discoveryengine_googleapis_com_gemini_enterprise_user_activity`**: Real-time conversational turns with Gemini Enterprise Assistant (general chat) and custom agents.
-2. **`discoveryengine_googleapis_com_notebooklm_enterprise_user_activity`**: Real-time turn interactions and document actions in NotebookLM Enterprise.
-3. **`agent_names`**: Persistent directory mapping opaque numeric agent IDs to display names, system prompts, connectors (`connector_types`, `connector_ids`), data stores (`datastore_names`), and architectures (`ADK`, `Agent Designer`, `Workflow Agent`).
-4. **`historical_creators`**: Audit trail mapping custom agent IDs to creator email addresses, creation timestamps, and engine IDs.
-5. **`agent_session_metrics`**: Native Discovery Engine periodic session volume and monthly active user (MAU) aggregates.
-
-*(Note: Skip `cloudaudit_googleapis_com_data_access`, `export_errors`, and SQL views `vw_*` as the agent queries the 5 Core Data tables directly).*
+*(BigQuery Data Agents support **tables, views, and UDFs** natively. Point the agent at the **5 authorized views** in `ge_metrics` — never the restricted `ge_metrics_raw` dataset containing raw user prompts.)*
 
 ---
 
-## 🚀 Step-by-Step Deployment Guide
+## Prerequisites
 
-### Step 1: Generate the Tailored System Prompt
+1. Enable APIs: **BigQuery**, **Gemini Data Analytics**, **Gemini for Google Cloud**, and **Dataplex** (Knowledge Catalog).
+2. Required IAM roles:
+   - **Data analyst / creator:** `roles/geminidataanalytics.dataAgentCreator`, `roles/datacatalog.viewer` (to add knowledge sources).
+   - **End users:** `roles/geminidataanalytics.dataAgentUser`, `roles/bigquery.jobUser` (project-level), and **dataset-level** `roles/bigquery.dataViewer` on `ge_metrics` (consumer dataset only).
 
-Run the prompt generator to automatically inject your `.env` project parameters into `bq_agent/prompt.md`:
+---
+
+## Step 1: Generate the Tailored System Prompt
 
 ```bash
-cd bq_agent
-python3 generate_prompt.py
+python3 bq_agent/generate_prompt.py
 ```
 
----
-
-### Step 2: Create & Publish the Data Agent in BigQuery Studio
-
-1. In the [Google Cloud Console](https://console.cloud.google.com), open **BigQuery** > **Studio** > **Data Agents** (or **Gemini Data Analytics**).
-2. Click **Create Agent** > Select **Data Agent (SQL / BigQuery)**.
-3. Assign a Name: **`GE Analytics`**.
-   > 📌 **Note on Agent Naming:** The name you assign to the agent here in BigQuery Studio (e.g., **`GE Analytics`**) will automatically become the official name of the agent displayed to end users in the Gemini Enterprise App.
-4. Under **Data Sources / Knowledge Sources (Tables to Query)**, click **Add Tables**:
-   * Use the **Filter tables** box to search for your dataset (`ge_metrics`).
-   * **Check the 5 Core Data tables**:
-     * ✅ `discoveryengine_googleapis_com_gemini_enterprise_user_activity`
-     * ✅ `discoveryengine_googleapis_com_notebooklm_enterprise_user_activity`
-     * ✅ `agent_names`
-     * ✅ `historical_creators`
-     * ✅ `agent_session_metrics`
-5. Open [`bq_agent/prompt.md`](prompt.md), copy the entire text, and paste it into the agent's **Instructions / System Prompt** field.
-6. Click **Save** and test the agent in the preview panel.
-7. Click **Publish** > Click **Download JSON** to download the official Google **A2A Agent Card JSON**.
+This generates `bq_agent/prompt.md` populated with `PROJECT_ID` and `DATASET_ID` from `analytics_pipeline/.env`.
 
 ---
 
-### Step 3: Create the OAuth 2.0 Credentials in Google Cloud
+## Step 2: Create & Publish the Data Agent in BigQuery
 
-To enable Gemini Enterprise to securely query BigQuery under the end-user's Google account:
-
-#### A. Configure the OAuth Consent Screen (Branding)
-1. Go to **APIs & Services** > **[OAuth consent screen](https://console.cloud.google.com/apis/credentials/consent)**.
-2. Under **App name**, enter a clean, enterprise title (e.g. **`Gemini Enterprise Connectors`** or **`[Company] AI Connectors`**).
-   *(Avoid raw engine IDs so employees see a familiar, trusted enterprise name).*
-3. Set your User support email and Developer contact email, then click **Save and Continue**.
-
-#### B. Create the OAuth 2.0 Client ID
-1. Go to **APIs & Services** > **[Credentials](https://console.cloud.google.com/apis/credentials)**.
-2. Click **+ Create Credentials** > **OAuth client ID**.
-3. Application type: **Web application**.
-4. Name: `Gemini Enterprise A2A Connector`.
-5. Under **Authorized redirect URIs**, click **+ Add URI** and add BOTH:
-   * `https://vertexaisearch.cloud.google.com/oauth-redirect`
-   * `https://discoveryengine.googleapis.com/oauth2/callback`
-6. Click **Create**.
-7. Copy the generated **Client ID** and **Client Secret**.
+1. In the Google Cloud Console, open **BigQuery** → **Data agents** → **Create agent**.
+2. Name the agent **`GE Analytics`** (this is the name shown in Gemini Enterprise).
+3. Select the **Region** (`US`, `EU`, or `Global`) matching your BigQuery dataset (`BQ_LOCATION`) and Agent Gateway binding. *(Cannot be changed after saving.)*
+4. Under knowledge sources, select the **5 authorized views** from your consumer dataset (`DATASET_ID`, e.g., `ge_metrics`):
+   - `vw_feature_adoption_summary`
+   - `vw_user_feature_adoption`
+   - `vw_unified_metrics`
+   - `vw_agent_daily_metrics`
+   - `vw_agent_creators`
+5. Paste the contents of generated **`bq_agent/prompt.md`** into **Instructions**. *(Optionally add key queries from it as Verified Queries.)*
+6. Save, test in preview, and click **Publish**:
+   - **Same project (recommended):** Under **Agent Registry**, check **Register this agent**.
+   - **Different project:** Under **Integrate via A2A (Agent2Agent)**, click **Copy JSON**.
+7. Share the agent with target users/groups, granting `roles/geminidataanalytics.dataAgentUser`.
 
 ---
 
-### Step 4: Register as an A2A Agent in Gemini Enterprise
+## Step 3: Provision the Agent in Gemini Enterprise
 
-1. Navigate to **Gemini Enterprise** > **Agents** (or **Agent Designer** > **Extensions & Connectors**).
-2. Click **+ Add Agent** (or **Register Agent**).
-3. Select **A2A (Agent-to-Agent)**.
-4. **Paste the downloaded JSON Agent Card** from Step 2 into the configuration box.
-5. In the **Authentication** section, configure these exact parameters:
+### Method 1: Import from Agent Registry (Recommended)
+1. Configure an **Agent Gateway** with an **Agent Registry** binding matching your data agent's region (`US`, `EU`, or `Global`), and link it under your Gemini Enterprise app's **Security → Configuration → Agent Gateway configuration**.
+2. *(Cross-project only)* In the Gemini Enterprise project, open **Agent Registry → Agents → Add agent**, choose type **A2A**, select the matching region, paste the A2A JSON, and save.
+3. In **Gemini Enterprise**, open your app → **Agents → Add agent** → **Agents from Agent Registry** → select **`GE Analytics`** → review details → click **Next**.
+4. Under **Authenticate agent**, choose:
+   - **Default Google-managed credentials (recommended):** No OAuth client setup needed.
+   - **Custom OAuth** *(only if required by policy)* — see Step 4 below.
+5. Click **Finish** (appears as **Enabled**, type `A2A (Custom)`).
 
-| Parameter | Exact Value |
+### Method 2: Import Using A2A Card JSON (Preview, Cross-Project Alternative)
+1. Open your Gemini Enterprise app → **Agents → Add agent → Custom agent via A2A**.
+2. Paste the A2A **Agent card JSON** → **Preview agent details → Next**.
+3. Choose **Default Google-managed credentials** (recommended) or **Custom OAuth** (Step 4) → click **Finish**.
+
+---
+
+## Step 4: Custom OAuth Configuration *(Optional — Skip if Using Google-Managed Credentials)*
+
+1. In **APIs & Services → OAuth consent screen**, configure your app name and contact emails.
+2. In **APIs & Services → Credentials → Create Credentials → OAuth client ID (Web application)**, add the documented redirect URI:
+   - `https://vertexaisearch.cloud.google.com/static/oauth/oauth.html`
+3. Enter these exact values in Gemini Enterprise:
+
+| Parameter | Value |
 | :--- | :--- |
-| **Authentication Type** | **OAuth 2.0** |
-| **Authorization URL** | `https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent` |
+| **Client ID / Secret** | From your OAuth Web client |
+| **Authorization URL** | `https://accounts.google.com/o/oauth2/v2/auth?client_id=CLIENT_ID&redirect_uri=https%3A%2F%2Fvertexaisearch.cloud.google.com%2Fstatic%2Foauth%2Foauth.html&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgeminidataanalytics&include_granted_scopes=true&response_type=code&access_type=offline&prompt=consent` |
 | **Token URL** | `https://oauth2.googleapis.com/token` |
-| **Client ID** | *(Paste Client ID from Step 3)* |
-| **Client Secret** | *(Paste Client Secret from Step 3)* |
-| **Scopes** | `https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/bigquery.readonly openid https://www.googleapis.com/auth/userinfo.email` *(Space-separated, no commas)* |
-| **PKCE Verification** | **Unchecked** |
-
-6. Click **Save & Activate**.
+| **Scopes** | *(Optional — already in Authorization URL; add space-separated scopes or `https://www.googleapis.com/auth/cloud-platform` if accessing extra GCP resources)* |
 
 ---
 
-### Step 5: Grant User Access & Workforce Identity (WIF) Permissions
+## Step 5: Grant User Access & Share
 
-Once the A2A agent is registered in Gemini Enterprise, you must grant users access so it appears in their chat:
-
-1. In **Gemini Enterprise**, navigate to the **Agents** management page.
-2. Click on your newly registered A2A agent (**`GE Analytics`**).
-3. Open the **Permissions / Access Control** tab.
-4. Add the specific corporate users, groups, or your **Workforce Identity Federation (WIF) Pool** who should have access to interact with the agent.
-5. Save the permissions.
+1. In **Gemini Enterprise → Agents**, open **`GE Analytics`** and share it with target users, groups, or your **Workforce Identity Federation (WIF)** pool.
+2. Ensure those principals also hold:
+   - `roles/geminidataanalytics.dataAgentUser` (on the Data Agent / project)
+   - `roles/bigquery.jobUser` (on the billing project)
+   - **Dataset-level** `roles/bigquery.dataViewer` on `DATASET_ID` (`ge_metrics`)
 
 ---
 
-## 💬 Step 5: Start Using the Agent
+## Step 6: Start Using the Agent
 
-1. Refresh your browser on the **Gemini Enterprise App**.
-2. Open the chat with **`GE Analytics`** (or `@mention` the agent).
-3. On the first interaction, click the one-time **Authorize / Sign in with Google** prompt.
-4. Ask any question in natural language:
-
-### 👔 Sample Executive Prompts:
-* *"What is our overall platform usage and Daily Active User (DAU) breakdown for this month?"*
-* *"Show me the adoption breakdown between users who only use Chat versus users who use NotebookLM and Custom Agents."*
-* *"Which custom agents are most popular ranked by total interaction volume?"*
-* *"Who created our custom agents and what are their system instructions?"*
-* *"How many active users do we have per engine?"*
-* *"Show me power users who interact with all 3 features."*
+1. Refresh the **Gemini Enterprise** web app and open **`GE Analytics`** from the Agent Gallery (or `@mention` it).
+2. Complete the one-time OAuth consent prompt on first use.
+3. Ask executive questions such as:
+   - *"What is our daily active user trend and feature adoption breakdown over the last 30 days?"*
+   - *"How many active users do we have per engine?"*
+   - *"Which Gemini models are users running most often in Assistant chat?"*
+   - *"Show me the top 5 custom agents (excluding skills) ranked by total sessions."*

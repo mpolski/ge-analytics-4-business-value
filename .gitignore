@@ -26,6 +26,8 @@ historical_user_activity.jsonl
 historical_creators.jsonl
 *.log
 agent_designer/prompt.md
+agent_designer/SKILL.md
+bq_agent/prompt.md
 prompt.md
 todo.txt
 

@@ -1,340 +1,255 @@
-# Gemini Enterprise App Analytics For Business Value
+# Gemini Enterprise Analytics for Business Value
 
-A comprehensive, enterprise-ready data pipeline and conversational analytics solution that delivers executive visibility, user adoption tracking, cross-feature synergies, and creator governance for **Google Gemini Enterprise (GE) App** and **NotebookLM Enterprise**.
+A privacy-preserving data pipeline and conversational analytics solution delivering executive visibility, adoption tracking, cross-feature synergies, model usage, and creator governance for **Google Gemini Enterprise** and **Gemini Notebook for business** (formerly NotebookLM Enterprise).
+
+> **Native Analytics Alternative:** Before deploying custom pipelines, check the built-in **Gemini Enterprise → Analytics** console, which now includes an **Agent** tab (with Agent Name and Gemini Notebook for business metrics), a **Value** tab, **Latency / Error rate** views, a **Developer tools metrics** dashboard, and an allowlist-gated **User Level** tab (per-user message counts without exposing prompts).
 
 ---
 
-## 👔 Executive Overview
+## Key Business Value
 
-As organizations scale their generative AI strategy, enterprise executives, IT administrators, and product leaders require transparent, quantitative insights into platform adoption, employee engagement, and ROI.
-
-While Gemini Enterprise provides rich native capabilities, enterprise visibility traditionally requires navigating disconnected audit logs and opaque backend system IDs. This solution bridges that gap by establishing a **centralized analytics data warehouse in BigQuery** and pairing it with a **No-Code Conversational Analytics Agent**.
-
-### Key Business Value Delivered:
-
-| Focus Area | Executive & Business Value |
+| Focus Area | What You Get |
 | :--- | :--- |
-| **📈 Daily Active Users & Growth Trends** | Track organization-wide Daily Active Users (DAU) and adoption curves across days, weeks, and months. |
-| **🔄 Cross-Product Feature Adoption** | Quantify employee adoption percentages across **Core Chat**, **NotebookLM Enterprise**, and **Custom Agents**, highlighting multi-feature power users. |
-| **🏆 Agent Popularity & Session Volume** | Rank custom enterprise agents by session count, monthly active user volume, and engagement lifecycle (`first_active_date` to `last_active_date`). |
-| **🛡️ Agent Governance & Connector Auditing** | Identify exactly who built each agent or skill (`creator_email`), creation timestamps, attached enterprise connectors (`connector_types`, `connector_ids` e.g. SharePoint, Outlook, BigQuery MCP, GitHub), data stores, underlying system instructions, and architecture (`ADK Agent`, `Agent Builder (UI)`, `Workflow Agent`, `Skill`, `Managed Agent`). |
-| **💬 Natural Language Analytics** | Empower leadership, HR, and business teams to query complex usage metrics using everyday conversational English through the Gemini Enterprise chat interface. |
+| **Daily Active Users & Growth** | Track project-wide DAU, active users per engine (`UNNEST(engine_ids_used)`), and adoption trends. |
+| **Cross-Product Feature Adoption** | Quantify adoption and overlaps across **Core Chat**, **Gemini Notebook for business**, and **Custom Agents** (`all_three_pct`, etc.). |
+| **Model Adoption** | Track which assistant models users run via `StreamAssist` `model_info.model` (`models_used`). |
+| **Agent Leaderboards & Daily Trends** | Rank agents by `total_sessions` and `monthly_users`, plus daily time series via `vw_agent_daily_metrics` (up to 180-day `exportMetrics` backfill + ongoing nightly history). |
+| **Governance & Connector Auditing** | Original `creator_email` (backfilled + real-time), `creation_time`, lifecycle `state`, `agent_type`, `system_instructions`, `connector_types` (`bigquery_mcp`, `custom_mcp`, `ms_365`, `sharepoint`, `outlook`, etc.), and `datastore_names`. *(Note: `creator_email` reflects the original creator, not a later owner after shared-agent ownership transfer.)* |
+| **Natural Language Analytics** | Query 5 **authorized BigQuery views** directly from Gemini Enterprise via the **native BigQuery connector in federated query mode (Preview)** with auto-enabled **Knowledge Catalog** — no custom MCP server required. |
 
 ---
 
-## 🗺️ High-Level Deployment Lifecycle
-
-The end-to-end deployment follows five structured, automated phases:
+## Deployment Lifecycle
 
 ```mermaid
 graph LR
-    A["1. Data Pipeline<br/>(Sinks & BigQuery)"] --> B["2. Historical Sync<br/>(365-Day Backfill)"]
-    B --> C["3. Serverless Daily Sync<br/>(Cloud Function + Cloud Scheduler)"]
-    C --> D["4. BigQuery Toolset<br/>(MCP Permissions)"]
-    D --> E["5. Conversational Agent<br/>(Agent Designer)"]
+    A["1. Two-Dataset Infra<br/>(Sinks & Authorized Views)"] --> B["2. Historical Sync<br/>(Idempotent Backfill)"]
+    B --> C["3. Nightly Sync<br/>(Cloud Function + Scheduler)"]
+    C --> D["4. End-User IAM<br/>(Dataset-Level Viewer)"]
+    D --> E["5. BigQuery Connector<br/>(Federated + Knowledge Catalog)"]
+    E --> F["6. Skill or Agent<br/>(Workflow Builder)"]
 ```
 
-* **1. Provision Storage & Real-Time Sinks:** Deploy the BigQuery dataset, storage tables, enriched analytical views, and Cloud Logging sinks for Chat & NotebookLM Enterprise (`setup_infra.sh`).
-* **2. Backfill Historical Activity:** Execute a one-time 365-day backfill to harvest past agent creation audit logs, user activity, and initial session metrics (`initial_data_sync.sh`).
-* **3. Automate Daily Synchronization:** Deploy a lightweight, serverless Cloud Function + Cloud Scheduler job to refresh session metrics and newly created agents every night (`deploy.sh`).
-* **4. Expose Data via BigQuery Toolset:** Grant end users or workforce identity pools permissions to invoke the managed BigQuery MCP tool.
-* **5. Deploy Conversational Agent:** Generate the tailored prompt with embedded knowledge base (`generate_prompt.py`) and paste it into Agent Designer.
+---
+
+## Two-Dataset Privacy Architecture
+
+To prevent end users from querying other employees' prompts and AI responses (especially because the native federated BigQuery connector allows `execute_sql_readonly` against everything a user can view), the pipeline separates data into two datasets:
+
+- **`RAW_DATASET_ID` (default `ge_metrics_raw`):** Restricted to admins, Cloud Logging sink writer service accounts, and the pipeline SA. Stores **7 base/log tables** (including raw prompts/responses when `SENSITIVE_LOGGING_ENABLED="true"`).
+- **`DATASET_ID` (default `ge_metrics`):** Consumer dataset containing **5 authorized views** (no raw prompt/response text):
+  1. `vw_feature_adoption_summary` — project-wide daily DAU, adoption rates, and feature overlaps (1 row/date).
+  2. `vw_user_feature_adoption` — daily user-level flags, `agent_ids_used`, `engine_ids_used`, and `models_used`.
+  3. `vw_unified_metrics` — cumulative agent leaderboard with `engine_id` and `agent_type`.
+  4. `vw_agent_daily_metrics` — daily agent session time series.
+  5. `vw_agent_creators` — backfilled + real-time creators, `state`, timestamps, instructions, connectors, and data stores.
+
+See [flow.md](flow.md) for the full schema breakdown and architecture diagram.
 
 ---
 
-## 🏛️ Analytical Data Architecture
+## Prerequisites & IAM Roles
 
-The pipeline exports and merges disparate telemetry streams into structured tables and enriched analytical views in BigQuery (Dataset: `ge_metrics`). For detailed schema definitions and field-by-field breakdowns, see [Detailed End-to-End Data Flow](flow.md):
+### 1. Deployment / Admin Roles
+- `roles/resourcemanager.projectIamAdmin` — bind runtime IAM roles.
+- `roles/serviceusage.serviceUsageAdmin` — enable required APIs.
+- `roles/bigquery.dataOwner` & `roles/bigquery.jobUser` — provision datasets, tables, and authorized views.
+- `roles/logging.configWriter` — create Cloud Logging sinks.
+- `roles/cloudfunctions.admin` & `roles/cloudscheduler.admin` — deploy the nightly sync.
+- `roles/discoveryengine.agentspaceAdmin` (Gemini Enterprise Admin) — required to enable observability settings and create the BigQuery data store (or `roles/discoveryengine.admin`).
 
-![Gemini Enterprise Usage Analytics End-to-End Data Pipeline](images/flow_diagram.png)
+### 2. Nightly Cloud Function Service Account (Least Privilege)
+Automatically configured by `setup_infra.sh` / `deploy.sh` for `CUSTOM_SERVICE_ACCOUNT` (or `<PROJECT_NUMBER>-compute@developer.gserviceaccount.com`):
+- `roles/discoveryengine.viewer` (override via `DISCOVERY_ENGINE_ROLE=roles/discoveryengine.agentspaceAdmin` if you need `agents.list` to enumerate **private** employee agents).
+- `roles/bigquery.jobUser` (project-level).
+- **Dataset-level `WRITER`** (`roles/bigquery.dataEditor`) on `RAW_DATASET_ID` only.
+- `roles/cloudbuild.builds.builder` (project-level, for building the 2nd-gen function).
 
-### 🗄️ Enriched Analytical Views (Used by the Analytics Agent)
+### 3. End-User Permissions (Native BigQuery Federated Connector)
+Federated queries run under the **end user's own credentials** (preserving BigQuery row-level security):
+- `roles/bigquery.jobUser` on the **billing/compute project** (also provides `bigquery.jobs.list` for optional Data Cloud query-history personalization).
+- **Dataset-level** `roles/bigquery.dataViewer` on **`DATASET_ID` (`ge_metrics`) only** — **do not** grant project-level `roles/bigquery.dataViewer` or access to `ge_metrics_raw`. Knowledge Catalog inherits BigQuery metadata permissions automatically.
+- *(Optional)* `roles/dataplex.dataDomainEntryReader` or `roles/dataplex.catalogViewer` **only** if you curate custom metadata, business glossaries, or third-party assets in Knowledge Catalog.
+- **Not required:** `roles/mcp.toolUser` is **not** required for the native Gemini Enterprise BigQuery federated connector (per [Connect to BigQuery](https://docs.cloud.google.com/gemini/enterprise/docs/connectors/connect-bigquery)).
 
-1. **`vw_feature_adoption_summary` (Master System Usage View):**
-   Pre-aggregates total active users, standalone feature percentages (`chat_pct`, `notebooklm_pct`, `agent_pct`), and power user intersections (`chat_and_notebooklm_pct`, `all_three_pct`) by date.
-2. **`vw_user_feature_adoption` (User-Level Drilldown):**
-   Daily user-level activity flags and specific agent usage history for per-user engagement reporting.
-3. **`vw_unified_metrics` (Agent Leaderboards):**
-   Aggregates session counts, monthly active users, and first/last active dates by human-readable agent display name.
-4. **`vw_agent_creators` (Governance, Creator Attribution & Connectors):**
-   Maps agent IDs to creator email, creation timestamp, agent architecture, description, system instructions, attached connectors (`connector_types`, `connector_ids`), and data stores (`datastore_names`).
+### 4. Organization Policy Requirements (VPC Service Controls / Enforced Projects)
+Because this solution uses the **first-party** BigQuery connector instead of a Custom MCP server, you do **not** need to disable `constraints/discoveryengine.managed.disableCustomMcpServerConnector` or add entries to `allowedEgressFqdns`.
 
----
-
-## 🚀 Step-by-Step Implementation Guide
-
-### Prerequisites & Required IAM Roles
-
-#### 1. Deployment & Admin IAM Roles
-Ensure the administrator or service account deploying the infrastructure has:
-* **Project IAM Admin** (`roles/resourcemanager.projectIamAdmin`) - To bind required IAM roles to the service accounts.
-* **Service Usage Admin** (`roles/serviceusage.serviceUsageAdmin`) - To enable BigQuery, Cloud Functions, and Cloud Logging APIs.
-* **BigQuery Data Owner** (`roles/bigquery.dataOwner`) & **Job User** (`roles/bigquery.jobUser`) - To provision and query datasets.
-* **Logs Configuration Writer** (`roles/logging.configWriter`) - To configure Cloud Logging sinks.
-* **Cloud Functions Admin** (`roles/cloudfunctions.admin`) & **Cloud Scheduler Admin** (`roles/cloudscheduler.admin`) - To deploy the serverless nightly sync.
-* **Discovery Engine Admin** (`roles/discoveryengine.admin`) - To manage Gemini Enterprise App configurations, list agents, and export metrics.
-
-#### 2. Serverless Runtime Service Account Roles (Automated Daily Sync)
-The Cloud Function / Cloud Run runtime service account (`<PROJECT_NUMBER>-compute@developer.gserviceaccount.com` or custom SA) requires:
-* **Discovery Engine Editor** (`roles/discoveryengine.editor`) - To query active agent definitions (`discoveryengine.agents.list`) and trigger session metrics export (`discoveryengine.analytics.exportMetrics`).
-* **BigQuery Data Editor** (`roles/bigquery.dataEditor`) - To create temporary staging tables and upsert records into `agent_names`.
-* **BigQuery Job User** (`roles/bigquery.jobUser`) - To execute BigQuery load jobs and `MERGE` queries (`bigquery.jobs.create`).
-* **Cloud Build Builder** (`roles/cloudbuild.builds.builder`) - To build the Cloud Function container during deployment.
-
-> *Note: [`deploy.sh`](analytics_pipeline/cloud_function/deploy.sh) and [`setup_infra.sh`](analytics_pipeline/infra_setup/setup_infra.sh) automatically bind these roles to the service account during execution.*
-
-#### 3. End-User / Consumer Permissions (For Querying via Agent)
-Because BigQuery MCP tool calls execute under the security context of the **end user**, all employees (or their Entra ID / Workforce Identity Federation pool) interacting with the agent must have:
-* **MCP Tool User** (`roles/mcp.toolUser`)
-* **BigQuery Job User** (`roles/bigquery.jobUser`)
-* **BigQuery Data Viewer** (`roles/bigquery.dataViewer`) on the analytics dataset
-
-#### 4. Organization Policy Requirements
-If your organization enforces strict Organization Policies, verify that Model Context Protocol (MCP) server connectors are not blocked:
-* **Constraint:** `constraints/discoveryengine.managed.disableCustomMcpServerConnector` (ensure this is set to **False** or allowed for your project/folder).
-* Ensure managed tool connectors for BigQuery are permitted under your Gemini Enterprise security policy.
+If your project is inside a **VPC Service Controls** perimeter or listed in `enforcedProjects`:
+- Add **`bigquery_mcp`** to the `allowedDataSources` parameter in **`constraints/discoveryengine.managed.allowedDataSources`** (*Restrict allowed data sources for data connectors*).
 
 ---
 
-### Step 1: Environment Configuration
+## Step-by-Step Implementation
 
-1. **Clone the repository and navigate to `analytics_pipeline/`:**
-   ```bash
-   git clone https://github.com/mpolski/ge-analytics-4-business-value.git
-   cd ge-analytics-4-business-value/analytics_pipeline
-   ```
+### Step 1: Configure Environment & Enable APIs
 
-2. **Configure your `.env` file:**
-   ```bash
-   cp .env_template .env
-   ```
-   Edit `.env` with your project parameters:
-   ```bash
-   PROJECT_ID="your-gcp-project-id"
-   ENGINE_ID="your-gemini-enterprise-engine-id"  # Found in GCP Console > Gemini Enterprise > Apps
-   GE_LOCATION="global"                          # 'global', 'us', or 'eu'
-   DATASET_ID="ge_metrics"                       # Target BigQuery Dataset
-   BQ_LOCATION="US"                              # 'US' or 'EU'
-   ```
+```bash
+git clone https://github.com/mpolski/ge-analytics-4-business-value.git
+cd ge-analytics-4-business-value/analytics_pipeline
+cp .env_template .env
+```
 
-3. **Enable the BigQuery API:**
-   ```bash
-   gcloud services enable bigquery.googleapis.com --project=PROJECT_ID
-   ```
+Edit `analytics_pipeline/.env` (key settings — see [.env_template](analytics_pipeline/.env_template) for all options):
 
-4. **Install local Python dependencies (using `uv`):**
-   ```bash
-   cd ..
-   uv sync --no-dev
-   cd analytics_pipeline
-   ```
+```bash
+PROJECT_ID="your-gcp-project-id"
+GE_LOCATION="global"              # 'global', 'us', or 'eu' (regional endpoints are prefixed automatically)
+ENGINE_ID="ALL"                   # Single ID, comma-separated list, or "ALL"
+BQ_LOCATION="US"                  # Must match GE_LOCATION: 'US' for global/us, 'EU' for eu
+DATASET_ID="ge_metrics"           # Consumer dataset (authorized views)
+RAW_DATASET_ID="ge_metrics_raw"   # Restricted raw dataset (logs & base tables)
+SENSITIVE_LOGGING_ENABLED="true"  # See privacy note below
+BACKFILL_DAYS="90d"
+```
 
-5. **Authenticate with Application Default Credentials (ADC):**
-   ```bash
-   gcloud auth application-default login
-   ```
+> **Privacy Note (`SENSITIVE_LOGGING_ENABLED`):** By default, `user_iam_principal` and `agent_info.display_name` in `*_user_activity` logs are `<elided>` when `sensitiveLoggingEnabled` is `false`. Set `true` to capture them (full prompts/responses are stored strictly inside `ge_metrics_raw`), or set `false` and enable **Data Read** / **Data Write** Data Access audit logs for `discoveryengine.googleapis.com` in **IAM & Admin → Audit Logs** for prompt-free per-user counts.
+
+Enable required APIs, install dependencies, and authenticate:
+
+```bash
+gcloud services enable \
+  bigquery.googleapis.com \
+  discoveryengine.googleapis.com \
+  logging.googleapis.com \
+  --project=PROJECT_ID
+
+cd ..
+uv sync --no-dev
+gcloud auth application-default login
+cd analytics_pipeline
+```
 
 ---
 
-### Step 2: One-Click Infrastructure Setup & Observability Configuration
-
-By default, NotebookLM Enterprise telemetry is disabled until explicit project-level observability is turned on.
-
-Run the master infrastructure script to provision the BigQuery dataset, base storage tables, real-time logging sinks, NotebookLM Enterprise observability, and all 4 enriched views:
+### Step 2: Provision Datasets, Observability, Sinks & Authorized Views
 
 ```bash
 chmod +x infra_setup/setup_infra.sh
 ./infra_setup/setup_infra.sh
 ```
 
-#### What `setup_infra.sh` Automates Under the Hood:
-1. **Enables NotebookLM Enterprise & Gemini Enterprise App Observability Audit Logs:**
-   Executes the Discovery Engine project-level `PATCH` (for NotebookLM Enterprise) and engine-level `PATCH` (for all configured Gemini Enterprise Engines) to activate real-time user activity telemetry (`notebooklm_enterprise_user_activity` and `gemini_enterprise_user_activity`):
-   ```bash
-   # 1. Project-level: Enable NotebookLM Enterprise Observability
-   curl -X PATCH \
-     -H "Authorization: Bearer $(gcloud auth print-access-token)" \
-     -H "Content-Type: application/json" \
-     -H "x-goog-user-project: $PROJECT_ID" \
-     "https://discoveryengine.googleapis.com/v1alpha/projects/${PROJECT_ID}?updateMask=customerProvidedConfig.notebooklmConfig.observabilityConfig" \
-     -d '{"customerProvidedConfig": {"notebooklmConfig": {"observabilityConfig": {"observabilityEnabled": true, "sensitiveLoggingEnabled": true}}}}'
-
-   # 2. Engine-level: Enable Gemini Enterprise App Observability
-   curl -X PATCH \
-     -H "Authorization: Bearer $(gcloud auth print-access-token)" \
-     -H "Content-Type: application/json" \
-     -H "x-goog-user-project: $PROJECT_ID" \
-     "https://discoveryengine.googleapis.com/v1alpha/projects/${PROJECT_ID}/locations/${GE_LOCATION}/collections/default_collection/engines/${ENGINE_ID}?updateMask=observabilityConfig" \
-     -d '{"observabilityConfig": {"observabilityEnabled": true, "sensitiveLoggingEnabled": true}}'
-   ```
-   *(For details, see the official [Google Cloud NotebookLM Enterprise Usage Audit Logs Documentation](https://docs.cloud.google.com/gemini/enterprise/notebooklm-enterprise/docs/set-up-usage-audit-logs-for-nblme)).*
-
-2. **Provisions Real-Time Cloud Logging Sinks:**
-   Creates log sinks routing `discoveryengine.googleapis.com/gemini_enterprise_user_activity` and `discoveryengine.googleapis.com/notebooklm_enterprise_user_activity` directly into partitioned BigQuery tables.
-
-3. **Builds Enriched Analytical Views:**
-   Creates `vw_feature_adoption_summary`, `vw_user_feature_adoption`, `vw_unified_metrics`, and `vw_agent_creators`.
+What `setup_infra.sh` does:
+1. Creates `RAW_DATASET_ID` and `DATASET_ID` in `BQ_LOCATION` and initializes 7 base/log tables using Cloud Logging-compatible `STRUCT` schemas (partitioned by `DATE(timestamp)`).
+2. Calls the regional Discovery Engine endpoint (`https://discoveryengine.googleapis.com` for `global`, `https://{GE_LOCATION}-discoveryengine.googleapis.com` for `us`/`eu`/in-country) to enable:
+   - Project-level **Gemini Notebook for business** observability (`notebooklmConfig.observabilityConfig`).
+   - Engine-level **Core Assistant** observability (`observabilityConfig`).
+   - *(Optional)* Individual agent-level observability for Workflow Builder / Deep Research agents when `ENABLE_AGENT_OBSERVABILITY="true"`. *(Engine-level observability applies to the Core Assistant only.)*
+3. Creates Cloud Logging sinks routed into `RAW_DATASET_ID` with **dataset-level** `WRITER` IAM:
+   - `gemini_agent_creators` — Admin Activity logs (`AgentService.CreateAgent`, `EngineService.CreateEngine` across `v1`/`v1alpha`/`v1beta`/`v1main`).
+   - `gemini_usage_activity_sink` — `gemini_enterprise_user_activity`, `notebooklm_enterprise_user_activity`, `connector_activity`, Data Access logs (`AssistantService.*`, `google.cloud.notebooklm.v1alpha.{NotebookService,SourceService,AudioOverviewService}.*`), and optionally `gen_ai.*` when `ENABLE_GENAI_OTEL_LOGS="true"`.
+4. Creates the **5 views** in `DATASET_ID` and registers them as **authorized views** on `RAW_DATASET_ID`.
 
 ---
 
 ### Step 3: Initial Data Sync & Historical Backfill
-
-Run the unified ingestion script to backfill up to 365 days of historical data and trigger your first session metrics export:
 
 ```bash
 chmod +x data_pipelines/initial_data_sync.sh
 ./data_pipelines/initial_data_sync.sh
 ```
 
-This single command executes 4 ingestion stages with live animated progress indicators:
-1. **Live Agent Metadata**: Extracts active agent definitions and prompts from Vertex AI.
-2. **Historical Creators (365 Days)**: Harvests agent creation audit events into `historical_creators`.
-3. **Historical User Activity (365 Days)**: Backfills past Chat, Agent, and NotebookLM interaction logs.
-4. **Metrics Export**: Triggers Discovery Engine `exportMetrics` into `agent_session_metrics`.
+Idempotent 4-stage sync (safe to re-run; all loads use staging + `MERGE`):
+1. **Live Agent Metadata:** Fetches engines/assistants/agents (with per-agent `GET` details and explicit schema) and `MERGE`s into `agent_names` (preserving deleted agents).
+2. **Historical Creators:** Backfills Admin Activity `CreateAgent` logs over `BACKFILL_DAYS` (default `90d`).
+3. **Historical User Activity:** Backfills Data Access, `gemini_enterprise_user_activity`, **and** `notebooklm_enterprise_user_activity` (deduplicated on `(timestamp, insertId)`). Warns if `LOG_READ_LIMIT` (default `10000`) is hit.
+4. **Directory Reconciliation & Metrics Export:** Reconciles latest display names (`QUALIFY ROW_NUMBER()`) and runs `analytics:exportMetrics` per engine into fresh empty staging tables, polling all operations before `MERGE`ing on `(date, agent_name)`. Uses `METRICS_START_DATE` or `BACKFILL_DAYS` (clamped to the API's **180-day** retention max; defaults to 30 days on incremental runs).
+
+> **Quota & Schema Note:** `analytics:exportMetrics` is limited to **5 calls/day per project** and **25 calls/day per org**. Each engine uses one call per run.
+
+*(For on-demand incremental refreshes later, run `./data_pipelines/sync_data.sh` or `make sync-data`.)*
 
 ---
 
-### Step 4: Deploy Serverless Nightly Sync
-
-To ensure session counts and newly created custom agents are continuously kept up to date, deploy the lightweight Cloud Function and Cloud Scheduler job:
+### Step 4: Deploy Nightly Serverless Sync
 
 ```bash
 chmod +x cloud_function/deploy.sh
 ./cloud_function/deploy.sh
 ```
 
-* **Zero Custom Containers:** Uses standard Google Cloud Function Python runtimes (no Docker or Artifact Registry setup needed).
-* **Automated Trigger:** Configured to run every night at **00:00 UTC** (`0 0 * * *`) with secure service account OIDC authentication.
-* **Automated IAM Provisioning:** `deploy.sh` automatically grants the required runtime roles (`roles/discoveryengine.editor`, `roles/bigquery.dataEditor`, `roles/bigquery.jobUser`, `roles/cloudbuild.builds.builder`) to the runtime service account (`<PROJECT_NUMBER>-compute@developer.gserviceaccount.com`).
-
-*(Optional) If your environment restricts automatic IAM policy updates, grant the runtime roles manually beforehand:*
-```bash
-PROJECT_NUM=$(gcloud projects describe <YOUR_PROJECT_ID> --format='value(projectNumber)')
-SA="${PROJECT_NUM}-compute@developer.gserviceaccount.com"
-
-# Grant Discovery Engine Editor (list agents & export metrics)
-gcloud projects add-iam-policy-binding <YOUR_PROJECT_ID> --member="serviceAccount:$SA" --role="roles/discoveryengine.editor"
-
-# Grant BigQuery Data Editor & Job User (merge tables & run staging jobs)
-gcloud projects add-iam-policy-binding <YOUR_PROJECT_ID> --member="serviceAccount:$SA" --role="roles/bigquery.dataEditor"
-gcloud projects add-iam-policy-binding <YOUR_PROJECT_ID> --member="serviceAccount:$SA" --role="roles/bigquery.jobUser"
-```
+Deploys a 2nd-gen Cloud Function (`ge-analytics-nightly-sync`, `python312`, 360s timeout) and Cloud Scheduler job (`0 0 * * *` UTC) with OIDC auth, dataset-level `WRITER` IAM on `RAW_DATASET_ID`, `--gen2` invoker binding, and a `^:^` env-var delimiter supporting comma-separated `ENGINE_ID` values.
 
 ---
 
-### Step 5: End-User & Identity Permissions (Required for MCP Tools)
+### Step 5: Grant End-User Permissions (Least Privilege)
 
-In Gemini Enterprise, BigQuery tool calls execute **on behalf of the authenticated end-user**. Before creating the data store and testing your agent, ensure your end-users (via Google Cloud IdP / Google Workspace, Google Groups, or Workforce Identity Federation) have the required IAM roles on the Google Cloud project.
+Set `PROJECT_ID`, `DATASET_ID`, and your target principal:
 
-Set your `IDENTITY` variable based on your environment:
-
-#### Option A: Google Cloud IdP / Google Workspace (Cloud Identity)
 ```bash
-# For a single user:
-IDENTITY="user:your-email@yourcompany.com"
-
-# OR for a Google Group (Recommended for teams/pilots):
-IDENTITY="group:gemini-users@yourcompany.com"
-
-# OR for your entire Google Workspace / Cloud Identity domain:
-IDENTITY="domain:yourcompany.com"
+# 1. Project-level BigQuery Job User (compute/billing project)
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="group:gemini-users@yourcompany.com" \
+  --role="roles/bigquery.jobUser"
 ```
 
-#### Option B: Workforce Identity Federation (WIF / Entra ID / Okta)
 ```bash
-# For an entire workforce pool:
-IDENTITY="principalSet://iam.googleapis.com/locations/global/workforcePools/<POOL_ID>/*"
-
-# OR for a specific group in your workforce pool:
-IDENTITY="principalSet://iam.googleapis.com/locations/global/workforcePools/<POOL_ID>/group/<GROUP_NAME>"
+# 2. Dataset-level BigQuery Data Viewer on DATASET_ID (ge_metrics) ONLY — never ge_metrics_raw!
+# Replace MEMBER with user:..., group:..., domain:..., or principalSet://iam.googleapis.com/locations/global/workforcePools/<POOL_ID>/*
+MEMBER="group:gemini-users@yourcompany.com"
+bq show --format=prettyjson "${PROJECT_ID}:${DATASET_ID}" > /tmp/bq_consumer_acl.json
+python3 - /tmp/bq_consumer_acl.json "$MEMBER" <<'PY'
+import json, sys
+path, member = sys.argv[1], sys.argv[2]
+with open(path) as f: data = json.load(f)
+access = data.setdefault("access", [])
+entry = {"role": "roles/bigquery.dataViewer", "iamMember": member}
+if entry not in access: access.append(entry)
+with open(path, "w") as f: json.dump(data, f)
+PY
+bq update --source /tmp/bq_consumer_acl.json "${PROJECT_ID}:${DATASET_ID}"
+rm -f /tmp/bq_consumer_acl.json
 ```
 
-#### Grant Required Roles
-Once `IDENTITY` is set, run the following commands:
-```bash
-# 1. Permission to execute MCP tools in Gemini Enterprise
-gcloud projects add-iam-policy-binding <YOUR_PROJECT_ID> \
-    --member="$IDENTITY" \
-    --role="roles/mcp.toolUser"
-
-# 2. Permission to run BigQuery SQL query jobs
-gcloud projects add-iam-policy-binding <YOUR_PROJECT_ID> \
-    --member="$IDENTITY" \
-    --role="roles/bigquery.jobUser"
-
-# 3. Permission to read tables and views in the analytics dataset
-gcloud projects add-iam-policy-binding <YOUR_PROJECT_ID> \
-    --member="$IDENTITY" \
-    --role="roles/bigquery.dataViewer"
-```
+*(You can also grant **BigQuery Data Viewer** on `ge_metrics` directly via BigQuery Console → Dataset → **Sharing → Permissions**.)*
 
 ---
 
-### Step 6: Configure BigQuery MCP Data Store in Gemini Enterprise
+### Step 6: Connect Native BigQuery Connector in Federated Mode (Preview)
 
-To integrate Gemini Enterprise with data in BigQuery, configure a Data Store in the GE App that leverages the fully managed BigQuery MCP service:
+> **Launch Stage & Knowledge Catalog:** Both BigQuery **Federated query** mode and **Knowledge Catalog** integration are in **Preview** (launched Oct 2, 2026). Knowledge Catalog is **automatically enabled** on your app's **Configurations → Assistant** tab when you attach the federated BigQuery data store — you do **not** need to enable the Dataplex API or create a separate Knowledge Catalog data store (and you can toggle it off anytime).
 
-#### 1. Create the BigQuery Data Store
-1. In the Google Cloud Console, navigate to **Gemini Enterprise** > **Data stores**.
-2. Click **Create data store** (`+`).
-3. Under **Select a data source**, select the **BigQuery** connector (or **Custom MCP Server**).
-4. Configure your connection to point to your analytics dataset (use the `DATASET_ID` defined in your `.env`, e.g., `busines_value_agent` or `ge_metrics`).
-5. Select your multi-region location (e.g., `US` or `EU`, matching `BQ_LOCATION`) and assign a name (e.g., `ge-metrics-bigquery-store`).
-6. Click **Create** and monitor the data store list until the status changes from `Creating` to **`Active`**.
+1. In Google Cloud Console, go to **Gemini Enterprise → Data stores → Create data store**.
+2. Search for and select **BigQuery** under **First-party data sources** → **Add data source**.
+3. On **Data**, select **Federated query (recommended) [Preview]**:
+   - Note: Federated mode is **not** scoped to a single dataset — it can query any BigQuery resource the end user has IAM permission to access.
+   - Under **Advanced options**, set **Billing Project ID** to your `PROJECT_ID` (recommended so users aren't prompted for a billing project).
+   - Click **Continue**.
+4. On **Actions**, enable read-only tools (**do not** enable `execute_sql`, which allows DDL/DML):
+   - `execute_sql_readonly`
+   - `get_table_info`
+   - `list_table_ids`
+   - `get_dataset_info`
+   - `list_dataset_ids`
+   - `get_query_results` *(required to poll queries exceeding 20s or paginate >3,000 rows)*
+   - *(Optional)* `get_job`, `cancel_job`
+5. On **Configuration**:
+   - **Location of your data connector:** Choose your **Gemini Enterprise** metadata location matching **`GE_LOCATION`** (`global`, `us`, or `eu`) — **not** `BQ_LOCATION`.
+   - **Data connector name:** e.g., `bigquery-federated` (associate **at most one** BigQuery action data store per app).
+   - Click **Create**, then attach the data store to your Gemini Enterprise app.
+6. Confirm **Knowledge Catalog** is enabled under your app's **Configurations → Assistant → Enable Knowledge Catalog**.
 
-#### 2. Enable Actions (Tools)
-1. Open your BigQuery data store from the **Data stores** list.
-2. In the **Actions** tab, click **Reload actions** (or browse available actions) to list the tools exposed by the BigQuery MCP service.
-3. Select the analytical query actions to enable:
-   - ✅ `execute_sql_readonly`
-   - ✅ `describe_table`
-   - ✅ `list_tables`
-4. Click **Enable actions** (or **Save**). These read-only tools execute automatically during conversations without prompting the end user.
-
----
-
-### Step 7: Deploy the Conversational Analytics Agent
-
-You have two flexible deployment paths:
-
-#### Option A: Agent Designer + BigQuery Data Store (UI Agent)
-1. Generate the tailored prompt:
-   ```bash
-   uv run python agent_designer/generate_prompt.py
-   ```
-2. Open **Gemini Enterprise** > **Agent Designer** > Create **"GE App Business Value"**.
-3. Copy [`agent_designer/prompt.md`](agent_designer/prompt.md) into **Instructions**.
-4. Attach the **`ge-metrics-bigquery-store`** data store created in Step 6 and click **Publish**.
-
-#### Option B: Native BigQuery Data Agent + Gemini Enterprise A2A (Recommended for Zero-MCP Restrictions)
-To bypass custom MCP org-policy restrictions and query base tables directly via native Google Cloud A2A protocol:
-👉 **See the complete [BigQuery Data Agent & A2A Integration Guide](bq_agent/README.md)**.
+#### Cost Monitoring & Reservation Routing (Federated Mode)
+Gemini Enterprise automatically tags every federated query with `goog-mcp-client=gemini-enterprise` (and `goog-mcp-server=true`). Query `region-<us|eu>.INFORMATION_SCHEMA.JOBS_BY_PROJECT` filtering on `labels` for attribution, or route that label to a dedicated BigQuery reservation with a max autoscaling cap.
 
 ---
 
-## 💬 Sample Queries & Conversation Starters
+### Step 7: Deploy the Conversational Assistant
 
-Configure these sample prompts in Agent Designer as **Conversation Starters** to guide users:
-
-* **Executive Summary:** *"What is our overall daily active user trend for Gemini Enterprise over the last 30 days?"*
-* **Feature Adoption:** *"What is the feature adoption breakdown between Chat, NotebookLM, and Custom Agents for this week?"*
-* **Agent Popularity:** *"Show me the top 5 most used custom agents ranked by total session volume."*
-* **Creator Governance:** *"Show me a list of all agent creators in our company and the agents they've built."*
-* **Connector Auditing:** *"Which agents connect to our SharePoint or Outlook enterprise connectors?"*
-* **Power Users:** *"How many employees are power users leveraging both custom agents and NotebookLM?"*
+- **Option A — Native Federated Connector + Custom Skill or Workflow Builder Chat Agent (Preview):**
+  ```bash
+  python3 agent_designer/generate_prompt.py
+  ```
+  Generates both `agent_designer/SKILL.md` (shared custom skill for core chat — recommended to deterministically scope queries to `ge_metrics.vw_*`) and `agent_designer/prompt.md` (paste into a **Workflow Builder** chat agent created in **designer mode**). See [agent_designer/README.md](agent_designer/README.md).
+- **Option B — BigQuery Data Agent via Agent Registry (GA, Deterministic Scoping):**
+  See [bq_agent/README.md](bq_agent/README.md) if you need GA status or strict platform-enforced scoping to the 5 authorized views (incurs conversational analytics data token charges; uses Agent Registry + Default Google-managed credentials).
 
 ---
 
-## 🧹 Infrastructure Teardown & Clean-up
+## Teardown & Clean-Up
 
-To completely remove all provisioned cloud infrastructure created by this solution:
-* **Cloud Logging Sinks:** `gemini_agent_creators`, `gemini_usage_activity_sink`
-* **Cloud Function & Scheduler:** `ge-analytics-nightly-sync`, `ge-analytics-nightly-trigger`
-* **BigQuery Dataset & Tables:** `ge_metrics` (all 7 base tables and 4 enriched views)
-* **Local Staging Files:** `/tmp/*`
+Removes both Cloud Logging sinks, the Cloud Function & Scheduler job, **both** BigQuery datasets (`DATASET_ID` and `RAW_DATASET_ID`), and local `/tmp` staging files:
 
-Execute the teardown script from the root repository directory:
 ```bash
-./analytics_pipeline/infra_setup/teardown_infra.sh
+./analytics_pipeline/infra_setup/teardown_infra.sh --force
 ```
-*(Pass `--force` or `-f` to run in non-interactive mode).*

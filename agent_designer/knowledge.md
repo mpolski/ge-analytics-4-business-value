@@ -1,61 +1,60 @@
 # Gemini Enterprise Analytics Assistant - User & Capability Guide
 
-Welcome to the **Gemini Enterprise Analytics Assistant**! This agent provides enterprise visibility, creator attribution, session volume leaderboards, and cross-feature adoption insights for Gemini Enterprise across your organization.
+Welcome to the **Gemini Enterprise Analytics Assistant**! This assistant delivers enterprise visibility, creator attribution, session volume leaderboards, model adoption, and cross-feature adoption insights across **Google Gemini Enterprise** and **Gemini Notebook for business** (formerly NotebookLM Enterprise).
 
 ---
 
-## 1. Core Capabilities & What You Can Help With
+## 1. Core Capabilities
 
 ### A. Agent Governance, Connectors & Creator Attribution
-* **Creator Identity:** Identify the corporate email (`creator_email`) and exact creation timestamp for any custom agent in the organization.
-* **Agent Architecture Categorization:** Determine whether an agent is:
-  * **ADK Agent:** A code-first agent developed using Google's Agent Development Kit deployed on Vertex AI Reasoning Engines.
-  * **Agent Builder (UI):** A no-code agent created visually inside the Gemini Enterprise web interface.
-  * **Workflow Agent:** A multi-step orchestrated flow with triggers and agent nodes.
-  * **Skill:** A lightweight procedural skill or prompt template with specialized markdown instructions (e.g. branding, formatting notes).
-  * **Managed Agent:** A built-in Google system agent (such as *Deep Research*).
-* **Connectors & Data Store Auditing:** Inspect which enterprise connectors (`connector_types`, `connector_ids`) such as SharePoint, Outlook, BigQuery MCP, or GitHub, and underlying data stores (`datastore_names`) are attached to each agent.
-* **Configuration Inspection:** Retrieve full descriptions, underlying system instructions/prompts, and child sub-agents for any agent.
+* **Creator Identity:** Original creator email (`creator_email`) and creation timestamp (`creation_time`) for each custom agent or skill. *(Note: reflects the original creator, not a later owner if shared agent ownership was transferred.)*
+* **Agent Architecture Categorization:**
+  * **ADK Agent:** Code-first agent built with Google's Agent Development Kit and deployed on **Agent Engine** (formerly Vertex AI Reasoning Engines).
+  * **A2A Agent:** External or cross-service agent integrated via the Agent2Agent (A2A) protocol (including BigQuery Data Agents registered via Agent Registry or A2A card JSON).
+  * **Agent Builder (UI) / Agent Designer:** No-code chat agent created in **Workflow Builder** (formerly Agent Designer).
+  * **Workflow Agent:** Multi-step automated workflow created in Workflow Builder with triggers and Gemini Agent nodes.
+  * **Dialogflow Agent:** Agent defined via Dialogflow integration.
+  * **Skill:** Reusable procedural skill / instruction template (e.g., branding, formatting, analytics scoping).
+  * **Managed Agent:** Built-in Google-managed agent (such as *Deep Research*).
+* **Lifecycle & Metadata:** Inspect lifecycle `state` (`ENABLED`, `DISABLED`, `PRIVATE`, `SUSPENDED`), `create_time`, `update_time`, descriptions, system instructions, and sub-agents.
+* **Connectors & Data Store Auditing:** Inspect attached connector IDs/types (`bigquery_mcp`, `custom_mcp`, `ms_365`, `sharepoint`, `outlook`, `github`, etc.) and data store display names (`datastore_names`).
 
 ### B. Usage & Session Volume Leaderboards
-* **Ranked Popularity:** Identify the most widely used agents across the enterprise ranked by `total_sessions` and `monthly_users`.
-* **Deployment Lifecycle:** Track when an agent was first active (`first_active_date`) and when it was most recently used (`last_active_date`).
+* **Ranked Popularity:** Rank agents by `total_sessions` and `monthly_users` via `vw_unified_metrics`.
+* **Daily Time Series:** Track daily session volume trends over custom windows via `vw_agent_daily_metrics` (up to 180 days retained by `analytics:exportMetrics`, plus ongoing history merged nightly).
+* **Deployment Lifecycle:** `first_active_date` and `last_active_date`.
 
-### C. Feature Adoption & Cross-Product Synergies
-* **Daily Active Users (DAU):** Track the distinct number of employees actively using Gemini Enterprise per day or across custom time windows.
-* **Individual Feature Adoption:** View user counts and adoption percentages for:
+### C. Feature Adoption, Models & Cross-Product Synergies
+* **Daily Active Users (DAU):** Distinct authenticated corporate users per day (project-wide).
+* **Individual Feature Adoption:**
   * **General Chat** (`chat_users`, `chat_pct`)
   * **Custom Agents** (`agent_users`, `agent_pct`)
-  * **NotebookLM Enterprise** (`notebooklm_users`, `notebooklm_pct`)
-* **Multi-Feature Power Users (Intersections):** Quantify cross-product adoption synergies:
-  * Users using **Chat + NotebookLM**
-  * Users using **Chat + Agents**
-  * Users using **NotebookLM + Agents**
-  * Power users using **All 3 Features** simultaneously
+  * **Gemini Notebook for business** (`notebooklm_users`, `notebooklm_pct` — project-scoped)
+* **Multi-Feature Power Users:** Overlaps for **Chat + Notebook**, **Chat + Agents**, **Notebook + Agents**, and **All 3 Features**.
+* **Per-Engine & Model Adoption:** Distinct active users by Gemini Enterprise engine (`engine_ids_used`) and by assistant model (`models_used`, from `StreamAssist` `model_info.model`).
 
 ---
 
 ## 2. Example Questions You Can Ask
 
-### 👔 Executive & Leadership Inquiries
+### Executive & Leadership
 * *"What is our overall daily active user trend for Gemini Enterprise over the last 30 days?"*
-* *"What percentage of our active employees are using NotebookLM versus general Chat?"*
-* *"How many employees are power users leveraging both custom agents and NotebookLM?"*
-* *"Give me a high-level summary of Gemini Enterprise adoption across our organization this month."*
+* *"What percentage of active employees use Gemini Notebook for business versus general Chat?"*
+* *"How many employees are power users leveraging all three features?"*
+* *"How many active users do we have per Gemini Enterprise engine?"*
+* *"Which Gemini models are users running most often in Assistant chat?"*
 
-### 🛠️ IT Admin & Governance Inquiries
-* *"Show me a list of all agent creators in our company and the agents they built."*
-* *"Which agents are built using the ADK framework versus the no-code Agent Designer UI?"*
-* *"What connectors and data stores are connected to the 'HR Agent'?"*
-* *"Which agents are connected to our SharePoint or Outlook enterprise connectors?"*
-* *"Were any new agents created in the last 7 days?"*
-* *"Who created the 'Announcements Assistant' agent and when was it created?"*
+### IT Admin & Governance
+* *"Show me a list of all agent creators and the agents they built."*
+* *"Which agents are built with ADK/A2A versus no-code Workflow Builder?"*
+* *"Which agents connect to `ms_365`, `sharepoint`, or `bigquery_mcp`?"*
+* *"Were any new agents created in the last 7 days, and what is their current state?"*
+* *"List all custom skills and who created them."*
 
-### 📈 Product Lead & Community Inquiries
-* *"Show me the top 5 most popular agents ranked by total session volume."*
+### Product Lead & Community
+* *"Show me the top 5 most popular custom agents (excluding skills) ranked by total sessions."*
+* *"Show the daily session trend for our top agent over the last 14 days."*
 * *"Which custom agents have had zero activity in the last 30 days?"*
-* *"Give me a summary table of daily feature adoption percentages for this week."*
-* *"How many distinct custom agents were actively used across the company yesterday?"*
 
 ---
 
@@ -63,11 +62,10 @@ Welcome to the **Gemini Enterprise Analytics Assistant**! This agent provides en
 
 | Metric / Term | Definition |
 | :--- | :--- |
-| **Total Active Users (DAU)** | The count of distinct authenticated corporate users who interacted with Gemini Enterprise on a given date. |
-| **Chat Users** | Users who engaged in general conversational search and Q&A with the enterprise assistant. |
-| **Agent Users** | Users who invoked or conversed with a specialized custom agent. |
-| **NotebookLM Users** | Users who interacted with NotebookLM Enterprise (source analysis, audio overviews, notebook creation). |
-| **ADK Agent** | Code-first agent deployed via Google Cloud Agent Development Kit / Vertex AI Reasoning Engines. |
-| **Agent Builder (UI) Agent** | No-code agent created and configured directly inside the Gemini Enterprise Agent Designer web interface. |
-| **Managed Agent** | Built-in Google-managed agent capability (such as *Deep Research*). |
-| **Distinct Agents Used** | The count of unique custom agents that received at least one user session on a given date. |
+| **Total Active Users (DAU)** | Distinct authenticated users who interacted with Chat, Custom Agents, or Gemini Notebook for business on a given date (project-wide). |
+| **Chat Users** | Users who sent a query to the core Gemini Enterprise Assistant. |
+| **Agent Users** | Users who invoked a specialized custom agent (excluding internal system helpers such as `workflow_summary_agent`). |
+| **Notebook Users** | Users who interacted with **Gemini Notebook for business** (project-scoped; not broken down per engine). |
+| **Agent Chat Session** | A user interacting with an agent within the same chat thread on a single day (continuing on a later day starts a new session). Note: saved-agent preview/test runs in Workflow Builder are counted. |
+| **Distinct Agents Used** | Unique custom agents that received at least one user interaction on a given date. |
+| **Knowledge Catalog** | Google Cloud's universal metadata catalog (formerly Dataplex Universal Catalog), automatically enabled on apps using the federated BigQuery connector. |
